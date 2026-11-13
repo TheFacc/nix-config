@@ -144,6 +144,9 @@ in
           Mod+Y hotkey-overlay-title="Browse Wallpapers" {
               spawn "${dms}" "ipc" "call" "dankdash" "wallpaper";
           }
+          Mod+Shift+Y hotkey-overlay-title="Next Wallpaper" {
+              spawn "${dms}" "ipc" "call" "wallpaper" "next";
+          }
           Mod+Shift+C hotkey-overlay-title="Color Picker" {
               spawn "${dms}" "ipc" "call" "color-picker" "toggle";
           }
