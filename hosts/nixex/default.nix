@@ -6,10 +6,11 @@
 #
 ###############################################################
 
-{ inputs, lib, outputs, ... }: {
+{ inputs, lib, outputs, pkgs, ... }: {
   imports = [
     #################### Hardware Modules ####################
     inputs.hardware.nixosModules.common-cpu-intel
+    inputs.lanzaboote.nixosModules.lanzaboote # Secure Boot
    # inputs.hardware.nixosModules.common-gpu-intel
 
     #################### Required Configs ####################
@@ -118,24 +119,32 @@
     offsite.enable = true; # needs the `vaulthistory` crypt remote in rclone.conf, see module
   };
 
+  # Unattended reboot: the TPM releases the LUKS key only if PCR 7 (Secure Boot state
+  # and keys) matches, so it needs lanzaboote's signed boot chain. The passphrase stays
+  # as fallback. Enrollment and recovery: ./MIGRATION.md
   boot = {
     loader = {
-      systemd-boot.enable = true;
+      systemd-boot.enable = lib.mkForce false; # lanzaboote replaces it
       efi.canTouchEfiVariables = true;
       timeout = 3;
     };
-    # All kernel crashes (24+25 Oct, 23+24 Dec 2026) hit corrupted memory at 21-26 MiB, mostly
-    # overwritten with pixels of the SDDM wallpaper: keep 16-32 MiB out of use. If it still crashes, remove this
-    # and test nouveau / i915 / RAM. crashkernel=16M@16M can't do it: the firmware holds the range at boot.
-    kernelParams = [ "memmap=16M$16M" ];
     # Reboot 10s after a kernel crash instead of staying up half-dead
     kernel.sysctl = {
       "kernel.panic" = 10;
       "kernel.panic_on_oops" = 1;
     };
+    lanzaboote = {
+      enable = true;
+      pkiBundle = "/var/lib/sbctl";
+    };
+    initrd.luks.devices."cryptroot" = {
+      crypttabExtraOpts = [ "tpm2-device=auto" ];
+      allowDiscards = true; # TRIM through LUKS for the NVMe
+    };
   };
-  # Chipset timer (iTCO_wdt) resets the machine if systemd stops answering for 30s
+  # The hardware watchdog resets the machine if systemd stops answering for 30s
   systemd.settings.Manager.RuntimeWatchdogSec = "30s";
+  environment.systemPackages = [ pkgs.sbctl ];
 
   nixpkgs.config = {
     allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) outputs.allowed-unfree-packages;
