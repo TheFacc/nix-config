@@ -143,8 +143,12 @@
   # at 80%, resume below 75%. thinkpad_acpi stores them in the EC, so Windows
   # sees them too. No TLP: it conflicts with power-profiles-daemon (dms.nix).
   # Start is written first so it stays below end while end is still 100.
+  # ACTION=="add" only: the EC keeps the thresholds, so one write at boot is
+  # enough. Matching every "change" event rewrote them on each battery update;
+  # that is the prime suspect for the EC getting stuck in a battery-notify
+  # flood that leaked ~11 GB of kernel memory (cleared only by a power-off).
   services.udev.extraRules = ''
-    SUBSYSTEM=="power_supply", KERNEL=="BAT0", ATTR{charge_control_start_threshold}="75", ATTR{charge_control_end_threshold}="80"
+    ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="BAT0", ATTR{charge_control_start_threshold}="75", ATTR{charge_control_end_threshold}="80"
   '';
 
   # Keep the session running when the lid closes, on battery or AC.
