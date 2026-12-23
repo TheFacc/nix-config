@@ -9,6 +9,7 @@
 #
 # Anything can alert through the spool, also while offline:
 #   servermon-notify -s warn -t "title" "message"      (root, the servermon user or group members)
+# Sandboxed units use cfg.notifyPackage and need cfg.group plus write access to cfg.spoolDir.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.servermon;
@@ -181,6 +182,18 @@ in
       default = servermonPkg;
       readOnly = true;
       description = "The servermon python program (built from ./servermon.py, flake8-checked).";
+    };
+    notifyPackage = lib.mkOption {
+      type = lib.types.package;
+      default = notifyCli;
+      readOnly = true;
+      description = "servermon-notify with this host's config, for units that send their own alerts.";
+    };
+    spoolDir = lib.mkOption {
+      type = lib.types.str;
+      default = "${stateDir}/incoming";
+      readOnly = true;
+      description = "Where servermon-notify drops messages (ReadWritePaths for sandboxed senders).";
     };
 
     hostname = lib.mkOption { type = lib.types.str; default = config.networking.hostName; description = "Shown in every message."; };

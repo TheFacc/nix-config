@@ -54,6 +54,43 @@ let
     runtimeInputs = [ pkgs.findutils pkgs.coreutils pkgs.acl ];
     text = builtins.readFile ./vault-group-perms.sh;
   };
+  # Most failures (Koofr timeouts, 503s) heal on the next run: alert only on a streak.
+  # vaultsync's OnFailure counts failed runs, a successful run resets the count.
+  servermon = config.services.servermon;
+  alertOnFailure = servermon.enable && servermon.failureAlerts.enable;
+  alertAfterFailures = 3; # runs every 5 min, so ~15 min
+  failedRuns = "${configPath}/failed-runs";
+  failureGate = pkgs.writeShellApplication {
+    name = "vaultsync-failure-gate";
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused config.systemd.package servermon.notifyPackage ];
+    text = ''
+      count=$(cat ${failedRuns} 2>/dev/null || true)
+      [[ "$count" =~ ^[0-9]+$ ]] || count=0
+      count=$((count + 1))
+      echo "$count" > ${failedRuns}
+      if (( count < ${toString alertAfterFailures} )); then
+        echo "vaultsync failed $count time(s) in a row, alerting at ${toString alertAfterFailures}"
+        exit 0
+      fi
+      # A truncated note on Koofr (e.g. a half-finished plugin upload) aborts every run until
+      # a client uploads it again. No automatic repair: pushing nixex's copy could let the
+      # plugin pull an older version over a newer edit on a client.
+      invocation=''${MONITOR_INVOCATION_ID:-$(systemctl show --property=InvocationID --value vaultsync.service)}
+      log=$(journalctl _SYSTEMD_INVOCATION_ID="$invocation" -o short-iso --no-pager -q || true)
+      mapfile -t broken < <(sed -n 's/.*ERROR : \(.*\): Failed to copy: failed to open source object: file is too short to be encrypted.*/\1/p' <<< "$log" | sort -u)
+      if (( ''${#broken[@]} == 0 )); then
+        exit 1 # OnFailure sends the usual failure report
+      fi
+      printf -v notes '%s, ' "''${broken[@]}"
+      notes=''${notes%, }
+      servermon-notify -s crit -k failure:vaultsync.service \
+        -t "Vault sync stuck: broken Koofr copy of $notes" \
+        --pre "$(tail -n 15 <<< "$log")" \
+        -- "Koofr copy of $notes is broken (too short to decrypt, likely a half-finished upload).
+      Open and re-save that note in Obsidian on nixpad (or nixossone) so the plugin re-uploads it; sync resumes on the next run.
+      Failed runs in a row: $count."
+    '';
+  };
   # Important requirement: rclone.conf remote [koofrcrypt] must have filename_encoding = base64
   #                        to ensure compatibility with Remotely Save plugin
 in
@@ -79,11 +116,14 @@ in
     description = "Two-way encrypted Koofr sync for Obsidian vault";
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
+    onFailure = lib.optional alertOnFailure "vaultsync-failure-gate.service";
 
     serviceConfig = {
       Type = "oneshot";
       User = "vaultsync";
       Group = "vault";
+      # runs only after a successful sync: ends a failure streak
+      ExecStartPost = "${pkgs.coreutils}/bin/rm -f ${failedRuns}";
       # "!": root, but still inside the sandbox below (ProtectSystem, ReadWritePaths, capability set);
       # "-": a failed fix-up must not block the sync
       ExecStartPre = "-!${lib.getExe fixHermesPerms} ${lib.escapeShellArg "${vaultPath}/Hermes"} vault";
@@ -154,6 +194,29 @@ in
       RandomizedDelaySec = "45s";
       Persistent = true;
       Unit = "vaultsync.service";
+    };
+  };
+
+  # Runs after each failed sync; fails (-> servermon report of vaultsync's journal) from the
+  # third failure in a row, or sends its own alert when it can name a broken note.
+  systemd.services.vaultsync-failure-gate = lib.mkIf alertOnFailure {
+    description = "Count failed vault syncs, alert on a streak";
+    onFailure = [ "servermon-failure@vaultsync.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "vaultsync";
+      Group = "vault";
+      # read vaultsync's journal, drop alerts into servermon's spool
+      SupplementaryGroups = [ "systemd-journal" servermon.group ];
+      ExecStart = lib.getExe failureGate;
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateNetwork = true;
+      CapabilityBoundingSet = "";
+      RestrictAddressFamilies = [ "AF_UNIX" ];
+      ReadWritePaths = [ configPath servermon.spoolDir ];
     };
   };
 
