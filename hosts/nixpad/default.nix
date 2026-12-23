@@ -62,6 +62,7 @@
     # ../common/optional/dev/webdev.nix
     ../common/optional/dev/cursor.nix
     ../common/optional/dev/coding-agents.nix # claude, codex
+    ../common/optional/dev/dev-cleanup.nix # daily: merged agent worktrees, stale deps
 
     # Tools
     ../common/optional/appimage.nix
