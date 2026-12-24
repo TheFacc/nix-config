@@ -1,7 +1,7 @@
-# nixex on the ex-nixook laptop (Intel i3 13th gen, NVMe): TEMPLATE until install day.
-# On install day, replace every REPLACE-ME value and the kernel module lists with the
-# output of `nixos-generate-config --root /mnt` (see ./MIGRATION.md). Keep the btrfs
-# subvolume options and the /mnt/ssd512 mount; LUKS unlock options live in ./default.nix.
+# nixex on the ex-nixook laptop (Intel i3 13th gen, NVMe). Hand-written: the kernel modules are the ones
+# nixos-generate-config found on this laptop when it was nixook, and the disk is found by the labels
+# set in ./MIGRATION.md step 2, so there is nothing to fill in after a (re)install.
+# LUKS unlock options live in ./default.nix.
 #
 # Layout: GPT, ESP (vfat, /boot) + LUKS2 "cryptroot" -> btrfs with @ @home @nix @log. No disk swap (zram).
 { config, lib, modulesPath, ... }:
@@ -16,7 +16,7 @@ in
   boot.kernelModules = [ "kvm-intel" ];
   boot.extraModulePackages = [ ];
 
-  boot.initrd.luks.devices."cryptroot".device = "/dev/disk/by-uuid/REPLACE-ME-LUKS-PARTITION-UUID";
+  boot.initrd.luks.devices."cryptroot".device = "/dev/disk/by-label/nixex-luks";
 
   fileSystems."/" = {
     device = "/dev/mapper/cryptroot";
@@ -40,7 +40,7 @@ in
   };
 
   fileSystems."/boot" = {
-    device = "/dev/disk/by-uuid/REPLACE-ME-ESP-UUID";
+    device = "/dev/disk/by-label/NIXEX-ESP";
     fsType = "vfat";
     options = [ "fmask=0077" "dmask=0077" ];
   };

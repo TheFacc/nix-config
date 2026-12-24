@@ -6,6 +6,10 @@ Do not merge this branch into `flakes` before step 8: the old hardware can't boo
 Placeholders: `<new-ts-name>` is the name Tailscale gives the new box before cutover (e.g. `nixex-1`).
 Device paths are examples (`/dev/nvme0n1`, `p1` ESP, `p2` LUKS): check with `lsblk` and adapt.
 
+nixpad builds the system and pushes it over SSH, both for the install and for every rebuild. "On nixpad"
+means in this branch's checkout, with `hosts/common/optional/services/syncthing-devices.json` (gitignored)
+copied into it.
+
 ## 1. Before
 
 BIOS (F2 on the laptop):
@@ -14,9 +18,18 @@ BIOS (F2 on the laptop):
   "clear all Secure Boot keys" if it also drops dbx.
 - Storage in AHCI mode, not RAID/RST/VMD, if the NVMe doesn't show up in the installer.
 
-On a USB stick (wipe it afterwards), from a machine that has them:
-- `/var/lib/sops-nix/keys.txt` (shared age key)
-- `hosts/common/optional/services/syncthing-devices.json` (gitignored)
+USB stick with the NixOS installer (minimal ISO, unstable channel, so its kernel and systemd are as new
+as the system's). It isn't signed: it boots because Setup Mode leaves Secure Boot off.
+
+Root SSH to the old box, needed for the copy in step 5. It is tagged `tag:serverr` and the tailnet policy
+only lets `facc` in: in the Tailscale admin console, Access controls, add `"root"` to the `users` of the `ssh`
+rule whose `dst` is `tag:serverr`. Take it out again after step 6. Check from nixpad: `ssh root@nixex true`.
+
+On nixpad, build the system:
+
+```sh
+nix build 'path:.#nixosConfigurations.nixex.config.system.build.toplevel'
+```
 
 Nothing else to stage: rclone configs come with the state copy (`/var/lib/vaultsync`, `~/.config/rclone`),
 the old box has no SSH host keys (Tailscale SSH only) and sops reads the age key, not SSH keys.
@@ -24,20 +37,25 @@ the old box has no SSH host keys (Tailscale SSH only) and sops reads the age key
 ## 2. Install
 
 Use Ethernet if you can: it comes up by itself on the installed system, Wi-Fi has to be set up again
-after install. Boot the NixOS installer, get online, then:
+after install. Boot the installer on the laptop, then on its console:
 
 ```sh
-sudo -i
-export NIX_CONFIG="experimental-features = nix-command flakes"
+sudo passwd root   # only for this installer session
+ip -br a           # the address to use as <ip>
+```
+
+The rest is typed on nixpad. `ssh root@<ip>`, then in that session (this erases the laptop's disk):
+
+```sh
 DISK=/dev/nvme0n1
 
 parted -s $DISK -- mklabel gpt \
   mkpart ESP fat32 1MiB 1GiB set 1 esp on \
   mkpart cryptroot 1GiB 100%
-mkfs.fat -F32 -n BOOT ${DISK}p1
-# The initrd prompt uses the US layout (console.keyMap is unset): type the passphrase with the
-# installer's default US layout, not after `loadkeys it`
-cryptsetup luksFormat --type luks2 ${DISK}p2
+mkfs.fat -F32 -n NIXEX-ESP ${DISK}p1   # hardware-configuration.nix finds both partitions by these labels
+# At boot the prompt uses the US layout (console.keyMap is unset) and here nixpad's: pick a passphrase
+# whose keys are the same on both (letters and digits)
+cryptsetup luksFormat --type luks2 --label nixex-luks ${DISK}p2
 cryptsetup open ${DISK}p2 cryptroot
 
 mkfs.btrfs -L nixex /dev/mapper/cryptroot
@@ -54,30 +72,21 @@ mount -o subvol=@log,$o /dev/mapper/cryptroot /mnt/var/log
 mount -o fmask=0077,dmask=0077 ${DISK}p1 /mnt/boot
 ```
 
-Repo, secrets and hardware config:
+Still there, check the hardware file against what the installer detects:
 
 ```sh
-git clone -b feat/nixex-on-nixook https://github.com/TheFacc/nix-config /mnt/home/facc/dotfiles/nix-config
-cd /mnt/home/facc/dotfiles/nix-config
-
-mkdir -p /media/usb && mount /dev/sda1 /media/usb   # the USB stick, adapt
-cp /media/usb/syncthing-devices.json hosts/common/optional/services/
-install -D -m 600 /media/usb/keys.txt /mnt/var/lib/sops-nix/keys.txt
-
-sed -i "s/REPLACE-ME-LUKS-PARTITION-UUID/$(blkid -s UUID -o value ${DISK}p2)/; \
-        s/REPLACE-ME-ESP-UUID/$(blkid -s UUID -o value ${DISK}p1)/" hosts/nixex/hardware-configuration.nix
-nixos-generate-config --root /mnt --show-hardware-config > /tmp/hw-generated.nix
-grep -i kernelmodules /tmp/hw-generated.nix hosts/nixex/hardware-configuration.nix
+nixos-generate-config --root /mnt --show-hardware-config | grep -i kernelmodules
 ```
 
-If the generated module lists differ (e.g. `thunderbolt`, `vmd`), copy them into
-`hosts/nixex/hardware-configuration.nix`. Keep everything else in the template.
+`hosts/nixex/hardware-configuration.nix` already has the modules this laptop reported as nixook. If the
+installer lists one it lacks (e.g. `thunderbolt`, `vmd`), add it there and build again. Ignore the rest of the output.
 
 Units that must not run on both boxes at once (one Telegram poller per bot token, Syncthing,
 vault pushes). Saved in facc's home so later steps load it with `. ~/nixex-units.sh` (bash or zsh);
 timers and path units come first so nothing restarts a stopped service:
 
 ```sh
+mkdir -p /mnt/home/facc
 cat > /mnt/home/facc/nixex-units.sh <<'EOF'
 units=(
   vaultsync.timer servermon-arr.timer vault-snapshot.timer vault-snapshot-offsite.timer
@@ -92,11 +101,17 @@ units=(
 EOF
 ```
 
+Then, from a normal terminal on nixpad, not one inside T3 Code: its wrapper shows programs a modified
+glibc folder, so `nix copy` stops there with a hash mismatch.
+
 ```sh
-nixos-install --flake 'path:.#nixex' --no-root-passwd
-nixos-enter --root /mnt -c 'passwd facc'
-chown -R 1000:100 /mnt/home/facc
-reboot
+ip=<ip>
+sudo -v   # sudo's password now, so its prompt doesn't collide with ssh's on the next line
+sudo cat /var/lib/sops-nix/keys.txt | ssh root@$ip 'install -D -m 600 /dev/stdin /mnt/var/lib/sops-nix/keys.txt'
+nix copy --no-check-sigs --to "ssh-ng://root@$ip?remote-store=local%3Froot=%2Fmnt" ./result
+ssh root@$ip nixos-install --no-root-passwd --no-channel-copy --system "$(readlink -f result)"
+ssh -t root@$ip "nixos-enter --root /mnt -c 'passwd facc && chown -R facc:users /home/facc'"
+ssh root@$ip reboot   # and pull the USB stick
 ```
 
 First boot asks for the LUKS passphrase, then reboots by itself once or twice to set up Secure Boot (step 3).
@@ -104,7 +119,7 @@ Enter the passphrase again, log in as facc on the console, then:
 
 ```sh
 sudo nmcli --ask device wifi connect '<ssid>'   # Wi-Fi only; prompts for the password
-sudo tailscale up --ssh   # open the printed URL; the box joins as <new-ts-name>
+sudo tailscale up --ssh   # open the printed URL; the box joins as <new-ts-name>. Don't tag it yet (5.7)
 . ~/nixex-units.sh && sudo systemctl stop "${units[@]}"
 ip -br link               # update network.interfaces in services/servermon.nix if not enp3s0
 ```
@@ -162,6 +177,7 @@ ssh -t $h sudo reboot
 after=$(ssh $h cat /proc/sys/kernel/random/boot_id)   # empty = not reachable yet: wait, retry
 [ -n "$before" ] && [ -n "$after" ] && [ "$after" != "$before" ] && echo REBOOTED
 ssh $h systemctl is-system-running   # running; degraded means: systemctl --failed
+# before the copy in step 5, services that miss their data (tg-c2c for one) may be listed there
 ssh -t $h '. ~/nixex-units.sh && sudo systemctl stop "${units[@]}"'
 ```
 
