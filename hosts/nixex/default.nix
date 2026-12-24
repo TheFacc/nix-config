@@ -125,7 +125,18 @@
       efi.canTouchEfiVariables = true;
       timeout = 3;
     };
+    # All kernel crashes (24+25 Oct, 23+24 Dec 2026) hit corrupted memory at 21-26 MiB, mostly
+    # overwritten with pixels of the SDDM wallpaper: keep 16-32 MiB out of use. If it still crashes, remove this
+    # and test nouveau / i915 / RAM. crashkernel=16M@16M can't do it: the firmware holds the range at boot.
+    kernelParams = [ "memmap=16M$16M" ];
+    # Reboot 10s after a kernel crash instead of staying up half-dead
+    kernel.sysctl = {
+      "kernel.panic" = 10;
+      "kernel.panic_on_oops" = 1;
+    };
   };
+  # Chipset timer (iTCO_wdt) resets the machine if systemd stops answering for 30s
+  systemd.settings.Manager.RuntimeWatchdogSec = "30s";
 
   nixpkgs.config = {
     allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) outputs.allowed-unfree-packages;
