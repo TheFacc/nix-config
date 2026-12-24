@@ -3,7 +3,7 @@
 #   sudo systemctl start display-manager   # LightDM logs facc straight into XFCE
 #   sudo systemctl stop display-manager
 # Rebuilds never start it (display-manager has restartIfChanged = false).
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 {
   services.xserver = {
     enable = true;
@@ -30,6 +30,11 @@
       user = "facc";
     };
   };
+
+  # Stopping it kills the session script before it ends facc's graphical-session.target, so what belongs
+  # to that target (RustDesk) would keep running while facc is logged in elsewhere, e.g. over SSH
+  systemd.services.display-manager.serviceConfig.ExecStopPost =
+    "-${config.systemd.package}/bin/systemctl --user -M facc@ stop graphical-session.target";
 
   # A display manager makes graphical.target the default, which starts it at boot
   systemd.defaultUnit = lib.mkForce "multi-user.target";
