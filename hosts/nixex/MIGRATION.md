@@ -194,9 +194,9 @@ ssh root@nixex-old "systemctl is-active ${units[*]} | grep -vxE 'inactive|failed
 # must print exactly ALL STOPPED (nothing at all = ssh failed)
 ```
 
-The array expands locally, so both boxes get the same list. `root@` goes through Tailscale SSH;
-the default tailnet policy allows it, but the first connection prints a check URL: open it and
-approve, then the command runs. Units the old box lacks only print an error.
+The array expands locally, so both boxes get the same list. `root@` goes through Tailscale SSH and needs
+the policy edit from step 1. If the first connection prints a check URL, open it and approve, then the
+command runs. Units the old box lacks only print an error.
 
 3. Check that both boxes give the same numbers to the same names. State is copied with
    `--numeric-ids`, so a mismatch hands files to the wrong account:
@@ -209,14 +209,15 @@ diff <(ssh root@nixex-old getent group | cut -d: -f1,3 | sort) <(getent group | 
    Fine: accounts that own nothing copied, such as sddm on the old box, lightdm on the new one,
    wpa_supplicant, geoclue, fwupd-refresh, systemd-oom, nscd, podman, resolvconf.
    Blocker: a different number for facc, media, plex, caddy, sonarr, radarr, syncthing or any
-   account pinned in `hosts/nixex/default.nix`. Pin the old number there (5.8 commits it).
+   account pinned in `hosts/nixex/default.nix`. Pin the old number there on nixpad (5.8 commits it).
    NixOS won't change the ID of an account that already exists, so also change it by hand and
    hand over what the new number already owns:
 
 ```sh
 sudo usermod -u <old-uid> <user>      # or: sudo groupmod -g <old-gid> <group>
 sudo find / /home /var/log -xdev -uid <new-uid> -exec chown -h <old-uid> {} +   # -gid / chgrp for a group
-sudo nixos-rebuild switch --flake 'path:/home/facc/dotfiles/nix-config#nixex'
+# on nixpad
+nixos-rebuild switch --flake 'path:.#nixex' --target-host facc@<new-ts-name> --elevate sudo --ask-elevate-password
 ```
 
    Then re-run the stop line and this check.
@@ -235,8 +236,8 @@ install -d -m 0700 /var/lib/private
     rsync -aHAX --numeric-ids --delete --mkpath "root@nixex-old:/var/lib/$d/" "/var/lib/$d/" \
       || { echo "FAILED: $d"; exit 1; }
   done
-  # whole home (tmm-config, rclone, syncthing identity, gh, TgC2C...); keeps the new nix-config
-  # checkout and this box's Home Manager profile
+  # whole home (tmm-config, rclone, syncthing identity, gh, TgC2C...), without the old config
+  # checkout and keeping this box's Home Manager profile
   rsync -aHAX --numeric-ids --exclude=.cache/ --exclude=dotfiles/nix-config/ \
     --exclude=.nix-profile --exclude=.local/state/nix/ --exclude=.local/state/home-manager/ \
     root@nixex-old:/home/facc/ /home/facc/ || { echo "FAILED: home"; exit 1; }
@@ -257,18 +258,30 @@ ssh root@nixex-old poweroff
 6. Move the disks: 16TB (USB), 16TBb, ssd512. The laptop has no 2.5" bay, so ssd512 goes into a
    USB enclosure and its by-id changes: in `services/servermon.nix` (smartd), replace its `ata-...`
    path with the `usb-...` one from `ls -l /dev/disk/by-id` and add `-d sat`.
-7. Tailscale admin console: rename `<new-ts-name>` to `nixex` (untick auto-generate), disable its
-   key expiry (otherwise it drops off the tailnet in 180 days, and there's no other way in), and
-   give it any tags `nixex-old` has. The new box has its own SSH host keys, so on each machine that
+7. Tailscale admin console: rename `<new-ts-name>` to `nixex` (untick auto-generate), give it the tag
+   `tag:serverr` like the old box, and check that its key expiry is off (otherwise it drops off the tailnet in
+   180 days, and there's no other way in). Tag it only now: a tagged box can't open the root SSH
+   session that 5.4 uses. The new box has its own SSH host keys, so on each machine that
    connected to the old one: `ssh-keygen -R nixex` (and the `nixex.<tailnet>.ts.net` name if used).
-8. Commit the hardware config, any ID pins from 5.3 and the servermon fixes, then rebuild and reboot:
+   Then on the new box, what the old one had set by hand:
 
 ```sh
-cd /home/facc/dotfiles/nix-config
-git add hosts/nixex/hardware-configuration.nix hosts/nixex/default.nix hosts/common/optional/services/servermon.nix
-git commit -m "chore(nixex): fill in the hardware config from install day"
+tailscale drive share mainet /mnt/mediapool/mainet   # Taildrive shares, as facc
+tailscale drive share ssd512 /mnt/ssd512
+nmcli -t con show --active   # the Ethernet profile's name, usually "Wired connection 1"
+sudo nmcli con mod "Wired connection 1" ipv4.method manual ipv4.addresses 192.168.1.147/24 \
+  ipv4.gateway 192.168.1.1 ipv4.dns "1.1.1.1 8.8.4.4 1.0.0.1"   # same LAN address as the old box
+```
+
+   Leave `ipv6.method` on auto: without IPv6, remote devices fall back to a slow Tailscale relay.
+8. On nixpad, commit any ID pins from 5.3 and the servermon fixes, then rebuild and reboot:
+
+```sh
+git add hosts/nixex hosts/common/optional/services/servermon.nix
+git commit -m "chore(nixex): settle IDs and disk names from install day"
 git push
-sudo nixos-rebuild boot --flake 'path:.#nixex' && sudo reboot
+nixos-rebuild boot --flake 'path:.#nixex' --target-host facc@nixex --elevate sudo --ask-elevate-password
+ssh -t facc@nixex sudo reboot
 ```
 
 ## 6. Verify
@@ -278,7 +291,8 @@ systemctl --failed                    # empty
 systemctl list-timers                 # the 6 timers from step 2 are scheduled
 for m in /mnt/media/16TB /mnt/media/16TBb /mnt/mediapool/mainet /mnt/ssd512; do
   findmnt "$m" >/dev/null || echo "MISSING $m"
-done                                  # prints nothing
+done                                  # prints nothing (16TBb only if you left it unplugged)
+tailscale drive list                  # mainet and ssd512, both as facc
 sudo find /var/lib /home/facc /mnt/ssd512 /mnt/media/16TB /mnt/media/16TBb -xdev \
   \( -nouser -o -nogroup \) -print | head   # empty: every copied file has a known owner
 sudo systemctl start vaultsync.service vault-snapshot.service
