@@ -4,7 +4,9 @@ Runbook for install day. The old nixex stays untouched until the new one is veri
 Do not merge this branch into `flakes` before step 8: the old hardware can't boot this config.
 
 Placeholders: `<new-ts-name>` is the name Tailscale gives the new box before cutover (e.g. `nixex-1`).
-Device paths are examples (`/dev/nvme0n1`, `p1` ESP, `p2` LUKS): check with `lsblk` and adapt.
+The laptop has two NVMe disks: the system goes on the 256 GB SSSTC (Windows until now), the 512 GB Samsung
+PM981 keeps the old nixook system and stays untouched. Which one is `nvme0n1` can change between boots,
+so the steps pick the disk by model, later by label.
 
 nixpad builds the system and pushes it over SSH, both for the install and for every rebuild. "On nixpad"
 means in this branch's checkout, with `hosts/common/optional/services/syncthing-devices.json` (gitignored)
@@ -44,11 +46,14 @@ sudo passwd root   # only for this installer session
 ip -br a           # the address to use as <ip>
 ```
 
-The rest is typed on nixpad. `ssh root@<ip>`, then in that session (this erases the laptop's disk):
+The rest is typed on nixpad. `ssh root@<ip>`, then in that session (this erases the 256 GB disk, Windows included):
 
 ```sh
-DISK=/dev/nvme0n1
+DISK=/dev/$(lsblk -dno NAME,MODEL | awk '/SSSTC/{print $1}')
+lsblk -o NAME,SIZE,MODEL,FSTYPE,LABEL $DISK   # must be the 238.5G SSSTC with the Windows partitions; stop if not
+```
 
+```sh
 parted -s $DISK -- mklabel gpt \
   mkpart ESP fat32 1MiB 1GiB set 1 esp on \
   mkpart cryptroot 1GiB 100%
@@ -142,8 +147,8 @@ Once it is back up:
 bootctl status | grep 'Secure Boot'   # enabled (user)
 sudo sbctl status                     # Installed, Setup Mode: Disabled, Secure Boot: Enabled
 sudo sbctl verify                     # all files signed, except kernel-*.efi
-sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 /dev/nvme0n1p2
-sudo systemd-cryptenroll /dev/nvme0n1p2   # slots: password + tpm2
+sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 /dev/disk/by-label/nixex-luks
+sudo systemd-cryptenroll /dev/disk/by-label/nixex-luks   # slots: password + tpm2
 sudo reboot                  # no keyboard input: it must reach the login prompt by itself
 ```
 
@@ -151,7 +156,7 @@ Recovery: the passphrase always works at the prompt. A firmware update or a Secu
 alters PCR 7 and makes the TPM refuse; after booting with the passphrase, re-enroll:
 
 ```sh
-sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 /dev/nvme0n1p2
+sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 /dev/disk/by-label/nixex-luks
 ```
 
 ## 4. Headless check and desktop on demand
