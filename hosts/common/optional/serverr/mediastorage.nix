@@ -1,5 +1,4 @@
 { pkgs, ... }:
-# { extraOptions ? [] }:
 let
     # no x-systemd.automount: a missing disk must leave a plain empty dir, not an autofs stub
     # that hangs 10s on every access (mergerfs also counts the stub as "mounted")
@@ -11,7 +10,6 @@ let
         "nofail" # keep going, spinup might be slow
         "data=ordered"
 #         "errors=remount-ro" # mount read-only if error
-        "x-systemd.device-timeout=10s" # give up quickly on a detached disk
         "x-systemd.mount-timeout=20s"
     ];
 in
@@ -20,12 +18,13 @@ in
     fileSystems."/mnt/media/16TB" = {
         device = "/dev/disk/by-uuid/aead249c-8fbf-44f1-b9d5-a80c6dd3c160";
         fsType = "ext4";
-        options = ops; # ++ extraOptions;
+        # a USB disk can take a while to show up at boot; giving up early fails every service that needs the pool
+        options = ops ++ [ "x-systemd.device-timeout=60s" ];
     };
     fileSystems."/mnt/media/16TBb" = {
         device = "/dev/disk/by-uuid/05525013-c780-4fb2-ac6d-8839cf01bcc8";
         fsType = "ext4";
-        options = ops; # ++ extraOptions;
+        options = ops ++ [ "x-systemd.device-timeout=10s" ]; # often detached, and the pool waits for it
     };
 
     # pool the `mainet` dir of each disk into /mnt/mediapool/mainet (same paths as the old whole-disk pool).
