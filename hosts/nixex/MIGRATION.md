@@ -27,9 +27,10 @@ BIOS (F2 on the laptop):
 USB stick with the NixOS installer (minimal ISO, unstable channel, so its kernel and systemd are as new
 as the system's).
 
-Root SSH to the old box, needed for the copy in step 5. It is tagged `tag:serverr` and the tailnet policy
-only lets `facc` in: in the Tailscale admin console, Access controls, add `"root"` to the `users` of the `ssh`
-rule whose `dst` is `tag:serverr`. Take it out again after step 6. Check from nixpad: `ssh root@nixex true`.
+The new box copies straight from the old one, as facc with sudo: root can't log in over SSH on either. Both are
+tagged `tag:serverr`, so in the Tailscale admin console, Access controls, allow `tag:serverr` to reach `tag:serverr`
+on tcp:22 and, in the `ssh` rules, to log in there as `facc`. Take both entries out again after step 6. Check from
+the new box, once it is installed: `ssh facc@nixex true`.
 
 On nixpad, build the system:
 
@@ -127,7 +128,7 @@ First boot asks for the LUKS passphrase. Log in as facc on the console, then:
 
 ```sh
 sudo nmcli --ask device wifi connect '<ssid>'   # Wi-Fi only; prompts for the password
-sudo tailscale up --ssh   # open the printed URL; the box joins as <new-ts-name>. Don't tag it yet (5.7)
+sudo tailscale up --ssh   # open the printed URL; the box joins as <new-ts-name>. Then give it `tag:serverr`
 . ~/nixex-units.sh && sudo systemctl stop "${units[@]}"
 ip -br link               # update network.interfaces in services/servermon.nix if not enp3s0
 ```
@@ -190,26 +191,25 @@ ssh -t $h '. ~/nixex-units.sh && sudo systemctl stop "${units[@]}"'
 
 ```sh
 . ~/nixex-units.sh
-ssh root@nixex-old systemctl stop "${units[@]}" display-manager
+ssh -t facc@nixex-old "sudo systemctl stop ${units[*]} display-manager"
 sudo systemctl stop "${units[@]}"
-ssh root@nixex-old "systemctl is-active ${units[*]} | grep -vxE 'inactive|failed' || echo ALL STOPPED"
+ssh facc@nixex-old "systemctl is-active ${units[*]} | grep -vxE 'inactive|failed' || echo ALL STOPPED"
 # must print exactly ALL STOPPED (nothing at all = ssh failed)
 ```
 
-The array expands locally, so both boxes get the same list. `root@` goes through Tailscale SSH and needs
-the policy edit from step 1. If the first connection prints a check URL, open it and approve, then the
-command runs. Units the old box lacks only print an error.
+The array expands locally, so both boxes get the same list. Units the old box lacks only print an error.
 
 3. Check that both boxes give the same numbers to the same names. State is copied with
    `--numeric-ids`, so a mismatch hands files to the wrong account:
 
 ```sh
-diff <(ssh root@nixex-old getent passwd | cut -d: -f1,3 | sort) <(getent passwd | cut -d: -f1,3 | sort)
-diff <(ssh root@nixex-old getent group | cut -d: -f1,3 | sort) <(getent group | cut -d: -f1,3 | sort)
+diff <(ssh facc@nixex-old getent passwd | cut -d: -f1,3 | sort) <(getent passwd | cut -d: -f1,3 | sort)
+diff <(ssh facc@nixex-old getent group | cut -d: -f1,3 | sort) <(getent group | cut -d: -f1,3 | sort)
 ```
 
-   Fine: accounts that own nothing copied, such as sddm on the old box, lightdm on the new one,
-   wpa_supplicant, geoclue, fwupd-refresh, systemd-oom, nscd, podman, resolvconf.
+   Compared on 28 Dec 2026: no blocker. Fine: accounts that own nothing copied, such as sddm on the old box,
+   lightdm and colord on the new one, wpa_supplicant, geoclue, fwupd-refresh, systemd-oom, systemd-coredump, nscd,
+   nm-iodine, polkituser, podman, resolvconf.
    Blocker: a different number for facc, media, plex, caddy, sonarr, radarr, syncthing or any
    account pinned in `hosts/nixex/default.nix`. Pin the old number there on nixpad (5.8 commits it).
    NixOS won't change the ID of an account that already exists, so also change it by hand and
@@ -224,46 +224,78 @@ nixos-rebuild switch --flake 'path:.#nixex' --target-host facc@<new-ts-name> --e
 
    Then re-run the stop line and this check.
 
-4. Copy state, as root on the new box. n8n and prowlarr use DynamicUser, so their data is under `/var/lib/private`.
+4. Copy state. n8n and prowlarr use DynamicUser, so their data is under `/var/lib/private`.
    `/var/lib/tailscale` is not copied: the new box keeps its own node and takes the name in 5.7.
-   The copy stops at the first failure and ends with `COPY OK` only if everything went through.
+   About 23 GB. Left out: Jellyfin's old backups and actor photos (20 GB, the photos download again), caches and logs.
+
+   rsync has no terminal to ask for the old box's sudo password, so a private folder there hands it over. Not in
+   `/dev/shm`: it is emptied when the SSH session ends. From the new box, as facc:
+
+```sh
+ssh -t facc@nixex-old 'umask 077; mkdir -p /tmp/nixex-move && cd /tmp/nixex-move &&
+  printf "#!/bin/sh\ncat /tmp/nixex-move/pw\n" > ask && chmod 700 ask &&
+  printf "sudo password of the old box: " && read -rs p && printf "%s\n" "$p" > pw &&
+  SUDO_ASKPASS=$PWD/ask sudo -A true && echo READY'   # must end with READY
+```
+
+   Then as root on the new box. The copy stops at the first failure and ends with `COPY OK` only if everything
+   went through. Add `-n` to `pull` to only list what it would do.
 
 ```sh
 sudo -i
 install -d -m 0700 /var/lib/private
 (
+  pull() {
+    rsync -aHAX --numeric-ids -e 'ssh -o StrictHostKeyChecking=accept-new' \
+      --rsync-path='SUDO_ASKPASS=/tmp/nixex-move/ask sudo -A rsync' "$@"
+  }
   for d in caddy hermes jellyfin obsidian-vault plex plexpy radarr sonarr servermon \
            telegram-bot-api telegram-bot-api-secrets vault-history vault-snapshot vaultsync \
            private/n8n private/prowlarr; do
-    rsync -aHAX --numeric-ids --delete --mkpath "root@nixex-old:/var/lib/$d/" "/var/lib/$d/" \
+    skip=()
+    case $d in
+      jellyfin) skip=(--exclude=/data/backups/ --exclude=/metadata/People/ --exclude=/log/) ;;
+      plex) skip=("--exclude=/Plex Media Server/Cache/" "--exclude=/Plex Media Server/Logs/"
+                  "--exclude=/Plex Media Server/Crash Reports/") ;;
+    esac
+    pull --delete --mkpath "${skip[@]}" "facc@nixex-old:/var/lib/$d/" "/var/lib/$d/" \
       || { echo "FAILED: $d"; exit 1; }
   done
-  # whole home (tmm-config, rclone, syncthing identity, gh, TgC2C...), without the old config
-  # checkout and keeping this box's Home Manager profile
-  rsync -aHAX --numeric-ids --exclude=.cache/ --exclude=dotfiles/nix-config/ \
+  # whole home (qBittorrent settings and torrents, tmm-config, rclone, syncthing identity, gh, TgC2C...), without
+  # the old config checkout and keeping this box's Home Manager profile
+  pull --exclude=.cache/ --exclude=dotfiles/nix-config/ \
     --exclude=.nix-profile --exclude=.local/state/nix/ --exclude=.local/state/home-manager/ \
-    root@nixex-old:/home/facc/ /home/facc/ || { echo "FAILED: home"; exit 1; }
+    facc@nixex-old:/home/facc/ /home/facc/ || { echo "FAILED: home"; exit 1; }
   # the copy brought links into the old box's /nix/store (git config among them): relink
   systemctl restart home-manager-facc || { echo "FAILED: home-manager"; exit 1; }
   echo "COPY OK"
 )
 exit   # back to facc
+ssh facc@nixex-old rm -r /tmp/nixex-move   # the password; only after COPY OK
 ```
+
+   Not copied on purpose: Nextcloud, Copyparty and Jellyseerr (dropped), container images (downloaded again),
+   `/etc/media-monitor.env` and `/root/.hermes` (nothing uses them any more). Set by hand: the LAN address and
+   Taildrive shares (5.7), the RustDesk password (step 4), Wi-Fi if wanted (step 2).
+
+   Before Jellyfin starts on the copy, do steps 2-4 of the recipe in
+   `~/agent-files/nixex-install/rehearsal/README.md` on nixpad. They repair the version links that hide 210
+   episodes and add the plugin that joins the 1080p and 4K copies. A test run kept the account, watched marks,
+   manual matches and custom images.
 
 5. Power off the old box, only once 5.3 shows no blocker and 5.4 printed `COPY OK`.
    Otherwise fix the cause and re-run 5.4 (rsync only sends the difference).
 
 ```sh
-ssh root@nixex-old poweroff
+ssh -t facc@nixex-old sudo poweroff
 ```
 
 6. Move the disks: 16TB (USB), 16TBb, ssd512. The laptop has no 2.5" bay, so ssd512 goes into a
    USB enclosure and its by-id changes: in `services/servermon.nix` (smartd), replace its `ata-...`
    path with the `usb-...` one from `ls -l /dev/disk/by-id` and add `-d sat`.
-7. Tailscale admin console: rename `<new-ts-name>` to `nixex` (untick auto-generate), give it the tag
-   `tag:serverr` like the old box, and check that its key expiry is off (otherwise it drops off the tailnet in
-   180 days, and there's no other way in). Tag it only now: a tagged box can't open the root SSH
-   session that 5.4 uses. The new box has its own SSH host keys, so on each machine that
+7. Tailscale admin console: rename `<new-ts-name>` to `nixex` (untick auto-generate), and check that it has the
+   tag `tag:serverr` like the old box and that its key expiry is off (otherwise it drops off the tailnet in
+   180 days, and there's no other way in). The new box has its own SSH host keys, so on each machine that
    connected to the old one: `ssh-keygen -R nixex` (and the `nixex.<tailnet>.ts.net` name if used).
    Then on the new box, what the old one had set by hand:
 
@@ -303,7 +335,11 @@ journalctl -u smartd -b | grep 'monitor" list'   # one line each: usb-Seagate...
 ```
 
 By hand:
+- Jellyfin: steps 5 and 6 of the recipe from 5.4 (scan, merge versions, check the watched marks).
+- Plex still belongs to the account: `curl -s localhost:32400/identity` says `claimed="1"`. If not, sign in at
+  localhost:32400/web through `ssh -L 32400:localhost:32400 nixex`.
 - Plex and Jellyfin play a file.
+- qBittorrent lists the torrents and none of them is missing its files.
 - Sonarr, Radarr (and 4K), Prowlarr: no health errors, root folders on the pool.
 - Syncthing (`ssh -L 8384:localhost:8384 nixex`, open localhost:8384): folders up to date.
 - Hermes dashboard on `https://nixex.<tailnet>.ts.net:8443` loads; if caddy shows a cert error,
