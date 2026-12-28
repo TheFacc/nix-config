@@ -15,13 +15,17 @@ copied into it.
 ## 1. Before
 
 BIOS (F2 on the laptop):
-- TPM on (Intel PTT / "TPM device").
-- Secure Boot on, in Setup Mode: delete/reset the platform key (PK) only. Don't pick
-  "clear all Secure Boot keys" if it also drops dbx.
+- TPM on.
+- Secure Boot Control off. This BIOS has no way to enroll our own keys (no Setup Mode, only a choice between
+  two factory keysets), so the system boots unsigned.
+- Boot by AC Plugin on: the laptop starts again after a power cut that drained the battery.
+- Fast BIOS Mode off: it can skip USB sticks and keyboards at startup.
+- Supervisor (BIOS setup) password on, so nobody changes these settings. Not a power-on / boot password: that
+  one stops every reboot until somebody types it.
 - Storage in AHCI mode, not RAID/RST/VMD, if the NVMe doesn't show up in the installer.
 
 USB stick with the NixOS installer (minimal ISO, unstable channel, so its kernel and systemd are as new
-as the system's). It isn't signed: it boots because Setup Mode leaves Secure Boot off.
+as the system's).
 
 Root SSH to the old box, needed for the copy in step 5. It is tagged `tag:serverr` and the tailnet policy
 only lets `facc` in: in the Tailscale admin console, Access controls, add `"root"` to the `users` of the `ssh`
@@ -58,8 +62,8 @@ parted -s $DISK -- mklabel gpt \
   mkpart ESP fat32 1MiB 1GiB set 1 esp on \
   mkpart cryptroot 1GiB 100%
 mkfs.fat -F32 -n NIXEX-ESP ${DISK}p1   # hardware-configuration.nix finds both partitions by these labels
-# At boot the prompt uses the US layout (console.keyMap is unset) and here nixpad's: pick a passphrase
-# whose keys are the same on both (letters and digits)
+# Letters and digits only: they are on the same keys in the Italian layout (the boot prompt's) and the US one
+# (rescue sticks)
 cryptsetup luksFormat --type luks2 --label nixex-luks ${DISK}p2
 cryptsetup open ${DISK}p2 cryptroot
 
@@ -119,8 +123,7 @@ ssh -t root@$ip "nixos-enter --root /mnt -c 'passwd facc && chown -R facc:users 
 ssh root@$ip reboot   # and pull the USB stick
 ```
 
-First boot asks for the LUKS passphrase, then reboots by itself once or twice to set up Secure Boot (step 3).
-Enter the passphrase again, log in as facc on the console, then:
+First boot asks for the LUKS passphrase. Log in as facc on the console, then:
 
 ```sh
 sudo nmcli --ask device wifi connect '<ssid>'   # Wi-Fi only; prompts for the password
@@ -129,34 +132,28 @@ sudo tailscale up --ssh   # open the printed URL; the box joins as <new-ts-name>
 ip -br link               # update network.interfaces in services/servermon.nix if not enp3s0
 ```
 
-Until cutover, re-run the stop line after every boot (steps 3 and 4 reboot). Nothing can clash with
-the old box yet (the bot secrets only arrive with the copy in 5.4), but stopped services keep
-servermon from sending alerts and keep empty Syncthing/Plex/Jellyfin instances from writing state.
+Until cutover, run the stop line right after every boot (steps 3 and 4 reboot), and keep the box off when
+you're not working on it. The sops key from step 2 already unlocks the shared secrets, so on its own this box
+starts servermon and Hermes with the old box's Telegram bots: alerts arrive twice, both signed `nixex`, and the
+two Hermes compete for the same messages.
 
-## 3. Secure Boot and TPM unlock
-
-lanzaboote provisions Secure Boot by itself. The install boots unsigned; on first boot it generates
-keys in `/var/lib/sbctl`, re-signs the ESP and reboots. On that boot systemd-boot enrolls the keys
-(Microsoft's included), the firmware may reset once more, then the passphrase prompt comes back and
-Secure Boot is enforcing.
-`/var/lib/sbctl` lives on `@`: don't wipe it, or the box can't sign new generations.
-
-Once it is back up:
+## 3. TPM unlock
 
 ```sh
-bootctl status | grep 'Secure Boot'   # enabled (user)
-sudo sbctl status                     # Installed, Setup Mode: Disabled, Secure Boot: Enabled
-sudo sbctl verify                     # all files signed, except kernel-*.efi
-sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 /dev/disk/by-label/nixex-luks
+sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs= /dev/disk/by-label/nixex-luks
 sudo systemd-cryptenroll /dev/disk/by-label/nixex-luks   # slots: password + tpm2
 sudo reboot                  # no keyboard input: it must reach the login prompt by itself
 ```
 
-Recovery: the passphrase always works at the prompt. A firmware update or a Secure Boot key change
-alters PCR 7 and makes the TPM refuse; after booting with the passphrase, re-enroll:
+The empty `--tpm2-pcrs=` is on purpose. Without Secure Boot, tying the key to PCR 7 would not keep another
+system out, it would only bring the prompt back after a BIOS change. So the disk is unreadable outside this
+laptop, but whoever has the whole laptop and boots their own system on it can unlock it.
+
+Recovery: the passphrase always works at the prompt. If the TPM gets reset (some BIOS updates do), boot with the
+passphrase and re-enroll:
 
 ```sh
-sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 /dev/disk/by-label/nixex-luks
+sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs= /dev/disk/by-label/nixex-luks
 ```
 
 ## 4. Headless check and desktop on demand
@@ -303,7 +300,6 @@ sudo find /var/lib /home/facc /mnt/ssd512 /mnt/media/16TB /mnt/media/16TBb -xdev
 sudo systemctl start vaultsync.service vault-snapshot.service
 journalctl -u vaultsync -u vault-snapshot -n 30
 journalctl -u smartd -b | grep 'monitor" list'   # one line each: usb-Seagate..., ssd512's usb-..., nvme0
-bootctl status | grep 'Secure Boot'
 ```
 
 By hand:

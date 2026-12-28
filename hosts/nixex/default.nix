@@ -10,7 +10,6 @@
   imports = [
     #################### Hardware Modules ####################
     inputs.hardware.nixosModules.common-cpu-intel
-    inputs.lanzaboote.nixosModules.lanzaboote # Secure Boot
    # inputs.hardware.nixosModules.common-gpu-intel
 
     #################### Required Configs ####################
@@ -76,7 +75,7 @@
     xkb.layout = "it";
     xkb.variant = "";
   };
-  # console.keymap = "it2";
+  console.keyMap = "it"; # also the disk passphrase prompt
 #   services.xserver.displayManager = {
 # #     # lightdm.enable = true;
 # #     autoLogin.enable = true;
@@ -152,12 +151,16 @@
     offsite.enable = true; # needs the `vaulthistory` crypt remote in rclone.conf, see module
   };
 
-  # Unattended reboot: the TPM releases the LUKS key only if PCR 7 (Secure Boot state
-  # and keys) matches, so it needs lanzaboote's signed boot chain. The passphrase stays
-  # as fallback. Enrollment and recovery: ./MIGRATION.md
+  # Unattended reboot: the TPM hands the LUKS key to anything that boots on this laptop. It protects the
+  # disk on its own, not the whole laptop: this BIOS can't enroll our Secure Boot keys, so the TPM has no way
+  # to tell our system from another. The passphrase stays as fallback. Enrollment: ./MIGRATION.md
   boot = {
     loader = {
-      systemd-boot.enable = lib.mkForce false; # lanzaboote replaces it
+      systemd-boot = {
+        enable = true;
+        editor = false; # or anyone at the keyboard gets a root shell from the boot menu
+        configurationLimit = 10; # 1 GB ESP
+      };
       efi.canTouchEfiVariables = true;
       timeout = 3;
     };
@@ -166,17 +169,6 @@
       "kernel.panic" = 10;
       "kernel.panic_on_oops" = 1;
     };
-    lanzaboote = {
-      enable = true;
-      pkiBundle = "/var/lib/sbctl"; # on @: never wipe it, the firmware trusts these keys
-      # First boot makes the keys, re-signs and reboots; systemd-boot then enrolls
-      # them (firmware in Setup Mode), Microsoft keys included for option ROMs
-      autoGenerateKeys.enable = true;
-      autoEnrollKeys = {
-        enable = true;
-        autoReboot = true;
-      };
-    };
     initrd.luks.devices."cryptroot" = {
       crypttabExtraOpts = [ "tpm2-device=auto" ];
       allowDiscards = true; # TRIM through LUKS for the NVMe
@@ -184,7 +176,6 @@
   };
   # The hardware watchdog resets the machine if systemd stops answering for 30s
   systemd.settings.Manager.RuntimeWatchdogSec = "30s";
-  environment.systemPackages = [ pkgs.sbctl ];
 
   nixpkgs.config = {
     allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) outputs.allowed-unfree-packages;
