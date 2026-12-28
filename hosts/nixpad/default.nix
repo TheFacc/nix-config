@@ -15,7 +15,7 @@
 #   4. nixos-generate-config --root /mnt  -> copy into hosts/nixpad/
 #   5. nixos-install --flake /mnt/etc/nixos/nix-config#nixpad
 #   See ~/docs/nixos-install-runbook.md for the full step-by-step runbook.
-{ inputs, outputs, config, lib, ... }:
+{ inputs, outputs, config, lib, pkgs, ... }:
 {
   imports = [
     #################### Hardware ####################
@@ -140,17 +140,22 @@
     allowRiskyCriticalPowerAction = true;
   };
 
-  # Battery charge thresholds, same as Vantage's custom charge setting: stop
-  # at 80%, resume below 75%. thinkpad_acpi stores them in the EC, so Windows
-  # sees them too. No TLP: it conflicts with power-profiles-daemon (dms.nix).
-  # Start is written first so it stays below end while end is still 100.
-  # ACTION=="add" only: the EC keeps the thresholds, so one write at boot is
-  # enough. Matching every "change" event rewrote them on each battery update;
-  # that is the prime suspect for the EC getting stuck in a battery-notify
-  # flood that leaked ~11 GB of kernel memory (cleared only by a power-off).
-  services.udev.extraRules = ''
-    ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="BAT0", ATTR{charge_control_start_threshold}="75", ATTR{charge_control_end_threshold}="80"
-  '';
+  # Charge to 80%, resume below 75%. Set at boot because the EC forgets it on
+  # power loss; not on battery events, which may flood the EC (092ca75).
+  # No TLP: it conflicts with power-profiles-daemon (dms.nix).
+  systemd.services.battery-charge-limit = {
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    # Start first, so it stays below end.
+    script = ''
+      ${pkgs.kmod}/bin/modprobe thinkpad_acpi
+      echo 75 > /sys/class/power_supply/BAT0/charge_control_start_threshold
+      echo 80 > /sys/class/power_supply/BAT0/charge_control_end_threshold
+    '';
+  };
 
   # Keep the session running when the lid closes, on battery or AC.
   services.logind.settings.Login = {
