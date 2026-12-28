@@ -20,8 +20,8 @@ BIOS (F2 on the laptop):
   two factory keysets), so the system boots unsigned.
 - Boot by AC Plugin on: the laptop starts again after a power cut that drained the battery.
 - Fast BIOS Mode off: it can skip USB sticks and keyboards at startup.
-- Supervisor (BIOS setup) password on, so nobody changes these settings. Not a power-on / boot password: that
-  one stops every reboot until somebody types it.
+- No passwords, and Password On Boot off: a power-on or disk password would stop unattended reboots. A supervisor
+  password is optional and adds little here, see the TPM note in step 3.
 - Storage in AHCI mode, not RAID/RST/VMD, if the NVMe doesn't show up in the installer.
 
 USB stick with the NixOS installer (minimal ISO, unstable channel, so its kernel and systemd are as new
