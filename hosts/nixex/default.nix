@@ -164,6 +164,8 @@
       efi.canTouchEfiVariables = true;
       timeout = 3;
     };
+    # The console never turns the panel off by itself: do it after a minute without keys, any key wakes it
+    kernelParams = [ "consoleblank=60" ];
     # Reboot 10s after a kernel crash instead of staying up half-dead
     kernel.sysctl = {
       "kernel.panic" = 10;
