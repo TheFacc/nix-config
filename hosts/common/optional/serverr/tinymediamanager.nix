@@ -28,7 +28,7 @@ in
             backend = "podman";
 
             containers."${svcName}" = {
-                image = "tinymediamanager/tinymediamanager:5.1.6"; # might drop support for multi-version episodes in 5.2.0
+                image = "docker.io/tinymediamanager/tinymediamanager:5.1.6"; # might drop support for multi-version episodes in 5.2.0
                 ports = [
                     "4000:4000"
                 ];
