@@ -157,7 +157,12 @@
       timeout = 3;
     };
     # The console never turns the panel off by itself: do it after a minute without keys, any key wakes it
-    kernelParams = [ "consoleblank=60" ];
+    kernelParams = [
+      "consoleblank=60"
+      # 16TB USB disk (Seagate Expansion): with the UAS driver Linux blocks SMART on Seagate disks, so smartd
+      # skipped it. "u" makes it use the plain usb-storage driver, which lets SMART through.
+      "usb-storage.quirks=0bc2:2038:u"
+    ];
     # Reboot 10s after a kernel crash instead of staying up half-dead
     kernel.sysctl = {
       "kernel.panic" = 10;
