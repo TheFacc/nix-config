@@ -106,7 +106,7 @@ units=(
   vaultsync vaultsync-watch-hermes vault-snapshot vault-snapshot-offsite cloudflare-archive jellyfin-backup
   hermes-agent hermes-backend vault-history-web telegram-bot-api tg-c2c n8n caddy
   plex tautulli jellyfin sonarr sonarr-dupsvc radarr radarr-dupsvc prowlarr qBittorrent flaresolverr
-  podman-tinyMediaManager syncthing servermon servermon-arr
+  syncthing servermon servermon-arr
 )
 EOF
 ```
@@ -261,7 +261,7 @@ install -d -m 0700 /var/lib/private
     pull --delete --mkpath "${skip[@]}" "facc@nixex-old:/var/lib/$d/" "/var/lib/$d/" \
       || { echo "FAILED: $d"; exit 1; }
   done
-  # whole home (qBittorrent settings and torrents, tmm-config, rclone, syncthing identity, gh, TgC2C...), without
+  # whole home (qBittorrent settings and torrents, rclone, syncthing identity, gh, TgC2C...), without
   # the old config checkout and keeping this box's Home Manager profile
   pull --exclude=.cache/ --exclude=dotfiles/nix-config/ \
     --exclude=.nix-profile --exclude=.local/state/nix/ --exclude=.local/state/home-manager/ \
@@ -376,6 +376,6 @@ Once the new box has run cleanly for a while, mark the PR ready and merge it int
 ## 9. Later: a disk of its own for downloads
 
 `/mnt/ssd512` shares the 256 GB system disk for now (servermon warns below 50 GB free). Once the laptop's internal
-512 GB disk is free for it: format it, stop what uses the folder (`qBittorrent`, `podman-tinyMediaManager`,
+512 GB disk is free for it: format it, stop what uses the folder (`qBittorrent`,
 `syncthing`, Sonarr, Radarr, Plex and Jellyfin), copy the folder's content onto the disk, then add a
 `fileSystems."/mnt/ssd512"` entry with its UUID in `hardware-configuration.nix`. Nothing changes in the apps.

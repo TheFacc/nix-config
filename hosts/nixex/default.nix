@@ -47,7 +47,6 @@
     ../common/optional/services/telegram-bot-api.nix # local Bot API for Hermes (2 GB files)
     ../common/optional/notesmd.nix            # obsidian notes CLI editor
     ../common/optional/serverr/mediastorage.nix # mergerfs
-    ../common/optional/serverr/tinymediamanager.nix # uses podman, waits for mergerfs
     ../common/optional/services/telegram-c2c.nix # Telegram C2C forwarding bot (+python3)
     ../common/optional/services/servermon.nix # Telegram alerts: disks, mounts, services, power, network
     ../common/optional/services/cloudflare-archive.nix # daily copy of Cloudflare request analytics (tvtime-archive)
@@ -110,7 +109,7 @@
     HandleLidSwitch = "ignore";
   };
 
-  # Downloads, wallpapers and tinyMediaManager's staging folder. The old box had an SSD here; for now it's a
+  # Downloads, wallpapers and a second film/series folder. The old box had an SSD here; for now it's a
   # plain folder on the system disk, so every path in the apps stays valid. A disk can be mounted on it later
   # (./MIGRATION.md, step 9)
   systemd.tmpfiles.rules = [ "d /mnt/ssd512 0755 root root -" ];
