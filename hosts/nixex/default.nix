@@ -110,18 +110,10 @@
     HandleLidSwitch = "ignore";
   };
 
-  # ssd512 is nofail (USB enclosure), so nothing orders services after it: wait for it,
-  # or qBittorrent writes its downloads into the empty mountpoint on the root disk.
-  # After a USB dropout the services stop with the mount; plugging it back in mounts it
-  # and starts them again (same as the media pool in mediastorage.nix; tinyMediaManager's
-  # side is in its module).
-  systemd.services.qBittorrent = {
-    unitConfig.RequiresMountsFor = [ "/mnt/ssd512" ];
-    wantedBy = [ "mnt-ssd512.mount" ];
-  };
-  services.udev.extraRules = ''
-    ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_UUID}=="c8b71c18-9ce1-4b44-b3bc-2a9d97131045", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mnt-ssd512.mount"
-  '';
+  # Downloads, wallpapers and tinyMediaManager's staging folder. The old box had an SSD here; for now it's a
+  # plain folder on the system disk, so every path in the apps stays valid. A disk can be mounted on it later
+  # (./MIGRATION.md, step 9)
+  systemd.tmpfiles.rules = [ "d /mnt/ssd512 0755 root root -" ];
 
   # IDs as allocated on the old nixex: rsync'd /var/lib, the vault ACLs and the media disks
   # (facc:media) keep their owners. Users/groups not listed here are already static upstream.

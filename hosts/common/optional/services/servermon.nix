@@ -29,11 +29,9 @@ in
       # comes and goes (lives on another machine at times); the pool works without it
       { path = "/mnt/media/16TBb"; uuid = "05525013-c780-4fb2-ac6d-8839cf01bcc8"; required = false; }
       { path = "/mnt/mediapool/mainet"; } # mergerfs
-      { path = "/mnt/ssd512"; uuid = "c8b71c18-9ce1-4b44-b3bc-2a9d97131045"; } # downloads
     ];
     diskSpace = [
-      { path = "/"; warnFreePercent = 10; critFreePercent = 5; }
-      { path = "/mnt/ssd512"; warnFreePercent = 10; critFreePercent = 5; minFreeGiB = 50; }
+      { path = "/"; warnFreePercent = 10; critFreePercent = 5; minFreeGiB = 50; } # downloads are here too (/mnt/ssd512)
       { path = "/mnt/mediapool/mainet"; warnFreePercent = 5; critFreePercent = 2; minFreeGiB = 500; }
     ];
 
@@ -52,10 +50,9 @@ in
       devices = [
         # USB bridge needs SAT passthrough; `removable` = don't die if it's unplugged at start
         { device = "/dev/disk/by-id/usb-Seagate_Expansion_HDD_00000000NT174VPM-0:0"; options = "-d removable -d sat"; }
-        # /mnt/ssd512, now in a USB enclosure (the laptop has no 2.5" bay): on install day put
-        # its usb-... path from `ls -l /dev/disk/by-id` here and add `-d sat`
-        { device = "/dev/disk/by-id/ata-Fanxiang_S101_512GB_AA000000000000063100"; options = "-d removable"; }
-        { device = "/dev/nvme0"; options = "-d nvme"; } # system
+        # by-id: which NVMe disk is nvme0 can change between boots
+        { device = "/dev/disk/by-id/nvme-SSSTC_CL4-8D256_0024303007M1"; options = "-d nvme"; } # system
+        { device = "/dev/disk/by-id/nvme-PM981_NVMe_Samsung_512GB_______S3ZHNX0M346228"; options = "-d nvme -d removable"; } # second disk, unused for now
         # TODO 16TBb: add its /dev/disk/by-id/usb-... path once it's plugged in again
       ];
     };

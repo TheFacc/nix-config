@@ -274,6 +274,18 @@ exit   # back to facc
 ssh facc@nixex-old rm -r /tmp/nixex-move   # the password; only after COPY OK
 ```
 
+   Then the old SSD's `/mnt/ssd512`, which becomes a plain folder on the system disk. The disk itself stays in the
+   old box. A first pass ran on 28 Dec 2026 with everything still running; this one adds the unfinished downloads,
+   which only copy cleanly with qBittorrent stopped. The script leaves out finished downloads that the library
+   already has. It must end with `COPY OK`:
+
+```sh
+sudo bash ~/copy-ssd512.sh final   # from ~/agent-files/nixex-install on nixpad
+```
+
+   It has to finish before Syncthing starts: with the wallpapers missing, Syncthing could take them for deleted and
+   delete them on the other machines too.
+
    Not copied on purpose: Nextcloud, Copyparty and Jellyseerr (dropped), container images (downloaded again),
    `/etc/media-monitor.env` and `/root/.hermes` (nothing uses them any more). Set by hand: the LAN address and
    Taildrive shares (5.7), the RustDesk password (step 4), Wi-Fi if wanted (step 2).
@@ -290,9 +302,7 @@ ssh facc@nixex-old rm -r /tmp/nixex-move   # the password; only after COPY OK
 ssh -t facc@nixex-old sudo poweroff
 ```
 
-6. Move the disks: 16TB (USB), 16TBb, ssd512. The laptop has no 2.5" bay, so ssd512 goes into a
-   USB enclosure and its by-id changes: in `services/servermon.nix` (smartd), replace its `ata-...`
-   path with the `usb-...` one from `ls -l /dev/disk/by-id` and add `-d sat`.
+6. Move the disks: 16TB (USB), and 16TBb if it's back from nixossone. The pool works without 16TBb.
 7. Tailscale admin console: rename `<new-ts-name>` to `nixex` (untick auto-generate), and check that it has the
    tag `tag:serverr` like the old box and that its key expiry is off (otherwise it drops off the tailnet in
    180 days, and there's no other way in). The new box has its own SSH host keys, so on each machine that
@@ -301,7 +311,7 @@ ssh -t facc@nixex-old sudo poweroff
 
 ```sh
 tailscale drive share mainet /mnt/mediapool/mainet   # Taildrive shares, as facc
-tailscale drive share ssd512 /mnt/ssd512
+tailscale drive share ssd512 /mnt/ssd512              # a folder now, same share name
 nmcli -t con show --active   # the Ethernet profile's name, usually "Wired connection 1"
 sudo nmcli con mod "Wired connection 1" ipv4.method manual ipv4.addresses 192.168.1.147/24 \
   ipv4.gateway 192.168.1.1 ipv4.dns "1.1.1.1 8.8.4.4 1.0.0.1"   # same LAN address as the old box
@@ -323,15 +333,15 @@ ssh -t facc@nixex sudo reboot
 ```sh
 systemctl --failed                    # empty
 systemctl list-timers                 # the 6 timers from step 2 are scheduled
-for m in /mnt/media/16TB /mnt/media/16TBb /mnt/mediapool/mainet /mnt/ssd512; do
+for m in /mnt/media/16TB /mnt/media/16TBb /mnt/mediapool/mainet; do
   findmnt "$m" >/dev/null || echo "MISSING $m"
 done                                  # prints nothing (16TBb only if you left it unplugged)
 tailscale drive list                  # mainet and ssd512, both as facc
-sudo find /var/lib /home/facc /mnt/ssd512 /mnt/media/16TB /mnt/media/16TBb -xdev \
+sudo find /var/lib /home/facc /mnt/ssd512/ /mnt/media/16TB /mnt/media/16TBb -xdev \
   \( -nouser -o -nogroup \) -print | head   # empty: every copied file has a known owner
 sudo systemctl start vaultsync.service vault-snapshot.service
 journalctl -u vaultsync -u vault-snapshot -n 30
-journalctl -u smartd -b | grep 'monitor" list'   # one line each: usb-Seagate..., ssd512's usb-..., nvme0
+journalctl -u smartd -b | grep 'monitor" list'   # one line each: usb-Seagate..., nvme-SSSTC..., nvme-PM981...
 ```
 
 By hand:
@@ -339,16 +349,15 @@ By hand:
 - Plex still belongs to the account: `curl -s localhost:32400/identity` says `claimed="1"`. If not, sign in at
   localhost:32400/web through `ssh -L 32400:localhost:32400 nixex`.
 - Plex and Jellyfin play a file.
-- qBittorrent lists the torrents and none of them is missing its files.
+- qBittorrent: recheck the unfinished downloads, they keep their progress. Missing files are expected for finished
+  downloads left out in 5.4 (remove those entries, not the files) and for torrents on 16TBb while it's away.
+  For the ones to seed forever: right-click > Limit share ratio > no limit.
 - Sonarr, Radarr (and 4K), Prowlarr: no health errors, root folders on the pool.
 - Syncthing (`ssh -L 8384:localhost:8384 nixex`, open localhost:8384): folders up to date.
 - Hermes dashboard on `https://nixex.<tailnet>.ts.net:8443` loads; if caddy shows a cert error,
   `sudo systemctl restart caddy`.
 - servermon sends its Telegram startup message.
 - The headless check from step 4 against `facc@nixex`, disks attached (skip its stop line).
-- USB dropout: unplug ssd512, then `systemctl is-active qBittorrent podman-tinyMediaManager`
-  shows both inactive. Plug it back in: within a minute `findmnt /mnt/ssd512` finds it and both are
-  active again by themselves.
 
 ## 7. Rollback
 
@@ -363,3 +372,10 @@ Boot its existing generation and don't rebuild it: this branch, and `flakes` onc
 ## 8. Merge
 
 Once the new box has run cleanly for a while, mark the PR ready and merge it into `flakes`.
+
+## 9. Later: a disk of its own for downloads
+
+`/mnt/ssd512` shares the 256 GB system disk for now (servermon warns below 50 GB free). Once the laptop's internal
+512 GB disk is free for it: format it, stop what uses the folder (`qBittorrent`, `podman-tinyMediaManager`,
+`syncthing`, Sonarr, Radarr, Plex and Jellyfin), copy the folder's content onto the disk, then add a
+`fileSystems."/mnt/ssd512"` entry with its UUID in `hardware-configuration.nix`. Nothing changes in the apps.
