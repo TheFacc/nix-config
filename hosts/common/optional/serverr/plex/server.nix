@@ -1,3 +1,4 @@
+{ pkgs, ... }:
 {
     services.plex = {
         enable = true;
@@ -13,11 +14,16 @@ systemd.services.plex = {
   unitConfig.RequiresMountsFor = [ "/mnt/mediapool/mainet" ];
   wantedBy = [ "mnt-mediapool-mainet.mount" ]; # start again when the pool comes back
   serviceConfig = {
-    # 1. Force systemd to send a SIGKILL immediately if the helper doesn't die in 5 seconds
-    TimeoutStopSec = "10s";
-    
-    # 2. Tell systemd to send the termination signal to the entire process group at once
-    KillMode = "control-group";
+    # 1. Ask the server itself to quit (MAINPID is only its wrapper) and wait for it.
+    #    The module's SIGQUIT made the wrapper dump core, so every normal stop counted as a failure (and an alert)
+    ExecStop = [
+      "-${pkgs.procps}/bin/pkill -TERM -P $MAINPID"
+      "-${pkgs.util-linux}/bin/waitpid $MAINPID"
+    ];
+    TimeoutStopSec = "10s"; # then stop waiting
+
+    # 2. Then SIGKILL what's left: the plug-in helper ignores every other signal
+    KillMode = "mixed";
   };
 };
 
