@@ -226,7 +226,8 @@ nixos-rebuild switch --flake 'path:.#nixex' --target-host facc@<new-ts-name> --e
 
 4. Copy state. n8n and prowlarr use DynamicUser, so their data is under `/var/lib/private`.
    `/var/lib/tailscale` is not copied: the new box keeps its own node and takes the name in 5.7.
-   About 23 GB. Left out: Jellyfin's old backups and actor photos (20 GB, the photos download again), caches and logs.
+   About 27 GB, with the cast photos (`metadata/People`, 3.7 GB): Jellyfin's database lists them, and it only
+   downloads photos for newly added people. Left out: Jellyfin's old backups (16 GB), caches and logs.
 
    rsync has no terminal to ask for the old box's sudo password, so a private folder there hands it over. Not in
    `/dev/shm`: it is emptied when the SSH session ends. From the new box, as facc:
@@ -254,7 +255,7 @@ install -d -m 0700 /var/lib/private
            private/n8n private/prowlarr; do
     skip=()
     case $d in
-      jellyfin) skip=(--exclude=/data/backups/ --exclude=/metadata/People/ --exclude=/log/) ;;
+      jellyfin) skip=(--exclude=/data/backups/ --exclude=/log/) ;;
       plex) skip=("--exclude=/Plex Media Server/Cache/" "--exclude=/Plex Media Server/Logs/"
                   "--exclude=/Plex Media Server/Crash Reports/") ;;
     esac
