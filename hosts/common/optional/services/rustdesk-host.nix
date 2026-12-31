@@ -8,7 +8,7 @@
 #
 # Manual, one-time (stored in ~/.config/rustdesk, RustDesk rewrites it at runtime):
 #   Settings > Security > enable "Direct IP access", set a permanent password.
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 let
   rustdesk = pkgs.rustdesk-flutter;
 in
@@ -21,6 +21,9 @@ in
     partOf = [ "graphical-session.target" ];
     after = [ "graphical-session.target" ];
     path = [ pkgs.procps pkgs.which ];
+    # On X11, mouse and keyboard go through libxdo, which RustDesk looks up when a
+    # client connects. The package doesn't ship it: without this you only get to watch.
+    environment.LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.xdotool ];
     serviceConfig = {
       ExecStart = "${rustdesk}/bin/rustdesk --server";
       Restart = "on-failure";

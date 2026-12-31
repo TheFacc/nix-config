@@ -792,6 +792,9 @@ class JournalWatcher:
         seq = [(ts, g[1], g[2]) for ts, _, g, _, _, _ in b.lines]
         downs = sum(1 for _, s, _ in seq if s == "Down")
         final = seq[-1]
+        if downs <= 1 and final[1] == "Up" and final[0] - self.mon.btime < 60:
+            LOG.info("ignored %s link bounce at boot", iface)  # the driver resets the link on every start
+            return
         steps = " → ".join(f"{s} {fmt_short(ts)}" + (f" ({i})" if i and s == "Up" else "") for ts, s, i in seq[:10])
         if len(seq) > 10:
             steps += f" … ({len(seq)} changes)"
@@ -1224,9 +1227,10 @@ class Monitor:
         t = now()
         rows = self.store.db.execute("SELECT * FROM ratelimit WHERE suppressed>0 AND ?-last_sent>=cooldown", (t,)).fetchall()
         for r in rows:
-            self.store.enqueue(t, r["key"], r["severity"] or "warn", f"Repeated: {r['last_title']}",
-                               f"{r['suppressed']} similar alert(s) suppressed in the last {fmt_dur(t - r['last_sent'])} "
-                               f"(first at {fmt_ts(r['first_suppressed'])}).", "", 0)
+            first = fmt_short(r["first_suppressed"])
+            body = f"Happened once more, at {first}." if r["suppressed"] == 1 else \
+                f"Happened {r['suppressed']} more times in the last {fmt_dur(t - r['last_sent'])}, first at {first}."
+            self.store.enqueue(t, r["key"], r["severity"] or "warn", f"Repeated: {r['last_title']}", body, "", 0)
             self.store.db.execute("UPDATE ratelimit SET last_sent=?, suppressed=0, first_suppressed=NULL WHERE key=?",
                                   (t, r["key"]))
         self.store.db.execute("DELETE FROM ratelimit WHERE suppressed=0 AND ?-last_sent > MAX(cooldown, 86400)", (t,))

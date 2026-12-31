@@ -1,11 +1,12 @@
 #############################################################
 #
 #  Nixex ~ Nix Plex - Home Theatre
-#  NixOS running on my old Samsung tank
+#  NixOS on the ex-nixook laptop (i3 13th gen), headless:
+#  Tailscale SSH, desktop on demand over RustDesk (see ./MIGRATION.md)
 #
 ###############################################################
 
-{ inputs, lib, outputs, ... }: {
+{ inputs, lib, outputs, pkgs, ... }: {
   imports = [
     #################### Hardware Modules ####################
     inputs.hardware.nixosModules.common-cpu-intel
@@ -18,7 +19,8 @@
     #################### Host-specific Optional Configs ####################
     # ../common/optional/services/openssh.nix # allow remote SSH access
 
-    ../common/optional/ui/plasma.nix # desktop environment
+    ../common/optional/ui/xfce.nix # desktop on demand: systemctl start display-manager
+    ../common/optional/services/rustdesk-host.nix # view that desktop over Tailscale
     ../common/optional/system/zram.nix
 #    ../common/optional/serverr/rclone.nix
 #     ../common/optional/system/pipewire.nix # audio
@@ -45,7 +47,6 @@
     ../common/optional/services/telegram-bot-api.nix # local Bot API for Hermes (2 GB files)
     ../common/optional/notesmd.nix            # obsidian notes CLI editor
     ../common/optional/serverr/mediastorage.nix # mergerfs
-    ../common/optional/serverr/tinymediamanager.nix # uses podman, waits for mergerfs
     ../common/optional/services/telegram-c2c.nix # Telegram C2C forwarding bot (+python3)
     ../common/optional/services/servermon.nix # Telegram alerts: disks, mounts, services, power, network
     ../common/optional/services/cloudflare-archive.nix # daily copy of Cloudflare request analytics (tvtime-archive)
@@ -69,13 +70,11 @@
   # arrs.enable = true;
 #   boot.supportedFilesystems = ["ntfs"];
 
-  # Enable some basic X server options
   services.xserver = {
-    enable = true;
     xkb.layout = "it";
     xkb.variant = "";
   };
-  # console.keymap = "it2";
+  console.keyMap = "it"; # also the disk passphrase prompt
 #   services.xserver.displayManager = {
 # #     # lightdm.enable = true;
 # #     autoLogin.enable = true;
@@ -98,7 +97,7 @@
     enableIPv6 = true;
   };
 
-  # No sleep! -- not sure what is required here, but ALSO disable screen-off entirely from settings (#TODO declarative with plasma-manager)
+  # No sleep, lid closed included (screen blanking is off in xfce.nix)
   systemd.targets = {
     sleep.enable = false;
     suspend.enable = false;
@@ -106,12 +105,36 @@
     hybrid-sleep.enable = false;
   };
   powerManagement.enable = false;
-  services.displayManager.gdm.autoSuspend = false;
   services.logind.settings.Login = {
     HandleLidSwitch = "ignore";
   };
 
-  users.groups.media = {};
+  # Downloads, wallpapers and a second film/series folder. The old box had an SSD here; for now it's a
+  # plain folder on the system disk, so every path in the apps stays valid. A disk can be mounted on it later
+  # (./MIGRATION.md, step 9)
+  systemd.tmpfiles.rules = [ "d /mnt/ssd512 0755 root root -" ];
+
+  # IDs as allocated on the old nixex: rsync'd /var/lib, the vault ACLs and the media disks
+  # (facc:media) keep their owners. Users/groups not listed here are already static upstream.
+  users.users = lib.mapAttrs (_: uid: { inherit uid; }) {
+    cloudflare-archive = 983;
+    vault-history-web = 984;
+    hermes = 985;
+    servermon = 986;
+    vaultsync = 987;
+    n8n = 988;
+    prowlarr = 993;
+    jellyfin = 994;
+  };
+  users.groups = lib.mapAttrs (_: gid: { inherit gid; }) {
+    cloudflare-archive = 981;
+    vault-history = 982;
+    hermes = 983;
+    servermon = 984;
+    vault = 985;
+    n8n = 986;
+    media = 993;
+  };
 
   services.jellyfin-backup.enable = true;
   services.vault-snapshot = {
@@ -119,23 +142,37 @@
     offsite.enable = true; # needs the `vaulthistory` crypt remote in rclone.conf, see module
   };
 
+  # Unattended reboot: the TPM hands the LUKS key to anything that boots on this laptop. It protects the
+  # disk on its own, not the whole laptop: this BIOS can't enroll our Secure Boot keys, so the TPM has no way
+  # to tell our system from another. The passphrase stays as fallback. Enrollment: ./MIGRATION.md
   boot = {
     loader = {
-      systemd-boot.enable = true;
+      systemd-boot = {
+        enable = true;
+        editor = false; # or anyone at the keyboard gets a root shell from the boot menu
+        configurationLimit = 10; # 1 GB ESP
+      };
       efi.canTouchEfiVariables = true;
       timeout = 3;
     };
-    # All kernel crashes (24+25 Oct, 23+24 Dec 2026) hit corrupted memory at 21-26 MiB, mostly
-    # overwritten with pixels of the SDDM wallpaper: keep 16-32 MiB out of use. If it still crashes, remove this
-    # and test nouveau / i915 / RAM. crashkernel=16M@16M can't do it: the firmware holds the range at boot.
-    kernelParams = [ "memmap=16M$16M" ];
+    # The console never turns the panel off by itself: do it after a minute without keys, any key wakes it
+    kernelParams = [
+      "consoleblank=60"
+      # 16TB USB disk (Seagate Expansion): with the UAS driver Linux blocks SMART on Seagate disks, so smartd
+      # skipped it. "u" makes it use the plain usb-storage driver, which lets SMART through.
+      "usb-storage.quirks=0bc2:2038:u"
+    ];
     # Reboot 10s after a kernel crash instead of staying up half-dead
     kernel.sysctl = {
       "kernel.panic" = 10;
       "kernel.panic_on_oops" = 1;
     };
+    initrd.luks.devices."cryptroot" = {
+      crypttabExtraOpts = [ "tpm2-device=auto" ];
+      allowDiscards = true; # TRIM through LUKS for the NVMe
+    };
   };
-  # Chipset timer (iTCO_wdt) resets the machine if systemd stops answering for 30s
+  # The hardware watchdog resets the machine if systemd stops answering for 30s
   systemd.settings.Manager.RuntimeWatchdogSec = "30s";
 
   nixpkgs.config = {
