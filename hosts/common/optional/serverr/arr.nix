@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ ... }:
 # taken from: https://github.com/nmasur/dotfiles/blob/master/modules/nixos/services/arr.nix
 # source file config example: https://github.com/DamienCassou/nixpkgs/blob/master/pkgs/servers/sonarr/default.nix
 let
@@ -15,10 +15,8 @@ let
 #       # apiKey = config.secrets.sonarrApiKey.dest;
 #     };
 #   };
-  system = "x86_64-linux";
   sonarrDir = "/var/lib/sonarr/.config/NzbDrone";
   radarrDir = "/var/lib/radarr/.config/Radarr";
-  flaresolverrPath = inputs.nur.legacyPackages.${system}.repos.xddxdd.flaresolverr-21hsmw;
 
 in
 
@@ -85,17 +83,7 @@ in
     systemd.services.radarr-dupsvc = { unitConfig.RequiresMountsFor = [ "/mnt/mediapool/mainet" ]; wantedBy = [ "mnt-mediapool-mainet.mount" ]; };
 
     # cloudflare bypass
-    systemd.services.flaresolverr = {
-      after = [ "network.target" ];
-      serviceConfig = {
-        Group = "media";
-        Restart = "always";
-        RestartSec = 5;
-        TimeoutStopSec = 30;
-        ExecStart = "${flaresolverrPath}/bin/flaresolverr";
-      };
-      wantedBy = [ "multi-user.target" ];
-    };
+    services.flaresolverr.enable = true;
 
     users.groups.media = {};
 
