@@ -25,6 +25,7 @@ in
 {
   imports = [
     ../services/dupsvc.nix
+    ./radarr-extras.nix
   ];
 
   # options = { arrs.enable = lib.mkEnableOption "Arr services"; };
